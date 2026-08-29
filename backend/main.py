@@ -1,0 +1,255 @@
+#uvicorn main:app --reload
+#& "C:\Program Files\PostgreSQL\18\bin\psql.exe" -U postgres -d secureapi 
+from unittest import result
+from passlib.context import CryptContext
+from fastapi import FastAPI,HTTPException, Depends
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from database import engine
+from dotenv import load_dotenv
+from datetime import datetime, timedelta, timezone
+import os
+import jwt
+
+pwd_context = CryptContext(schemes =["bcrypt"], deprecated="auto")
+
+load_dotenv()
+
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
+ALGORITHM = "HS256"
+
+def hash_password(password: str):
+    return pwd_context.hash(password)
+
+def verify_password(plain_password: str,hashed_password: str):
+    return pwd_context.verify(plain_password,hashed_password)
+
+def create_access_token(username:str):
+    expire = datetime.now(timezone.utc) + timedelta(minutes=30)
+
+    data = {"sub": username,
+            "exp":expire
+            }
+
+    token = jwt.encode(
+        data,
+        JWT_SECRET_KEY,
+        algorithm=ALGORITHM
+    )
+
+    return token
+
+app = FastAPI() 
+
+security = HTTPBearer()
+
+@app.get("/")
+def home():
+    return {"message": "Secure Lab is running!"}
+
+@app.get("/users")
+def get_users():
+    with engine.connect() as connection:
+        result = connection.execute(text("SELECT * FROM users"))
+        users = [dict(row._mapping) for row in result]
+    return users
+
+
+class User(BaseModel):
+    username: str = Field(
+        min_length=3,
+        max_length=30,
+        pattern=r"^[a-zA-Z0-9_]+$"
+    )
+
+    password: str = Field(
+        min_length=8,
+        max_length=72
+    )
+def validate_password(password:str):
+    has_letter = any(char.isalpha() for char in password)
+    has_number = any(char.isdigit() for char in password)
+
+    if not has_letter or not has_number:
+        raise HTTPException(
+            status_code=400,
+            detail="Password must contain at least one letter and number"
+        ) 
+class LoginUser(BaseModel):
+    username: str
+    password: str  
+
+@app.post("/login")
+def login(user: LoginUser):
+    with engine.connect() as connection:
+        result = connection.execute(
+            text(
+                "SELECT id, username, password_hash "
+                "FROM users "
+                "WHERE username = :username "
+            ),
+            {"username": user.username}
+        )
+        db_user = result.fetchone()
+
+        if not db_user:
+            raise HTTPException(
+                status_code = 401,
+                detail="Invalid username or password"
+            )
+        if not verify_password(user.password, db_user.password_hash):
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid username or password"
+            )     
+        access_token = create_access_token(db_user.username)
+
+        return {
+            "access_token": access_token,
+            "token_type": "bearer"
+        }
+
+    
+@app.get("/profile")
+def profile(
+    credentials: HTTPAuthorizationCredentials = Depends(security)
+):
+
+    token = credentials.credentials
+
+    try:
+        payload = jwt.decode(
+        token,
+        JWT_SECRET_KEY,
+        algorithms=[ALGORITHM]
+    )
+    except jwt.InvalidTokenError:
+        raise HTTPException(
+            status_code = 401,
+            detail = "Invalid or expired token"
+        )    
+
+    username = payload.get("sub")
+
+    return {"username": username}
+
+@app.post("/users")
+def create_user(user: User):
+    validate_password(user.password)
+    hashed_password = hash_password(user.password)
+    with engine.begin() as connection:
+        checek_user = connection.execute(
+            text(
+                "SELECT id "
+                "FROM users "
+                "WHERE username = :username"
+            ),
+            {"username": user.username}
+        )
+
+        existing_user = checek_user.fetchone()
+
+        if existing_user:
+            raise HTTPException(
+                status_code=409,
+                detail="Username already exists"
+            )
+        result = connection.execute(
+            text(
+                "INSERT INTO users (username, password_hash)"
+                "VALUES (:username, :password_hash)"
+                "RETURNING id, username"
+            ),
+            {"username" : user.username,
+             "password_hash" : hashed_password
+            }
+            
+        )
+        new_user = dict(result.fetchone()._mapping)
+    return new_user
+
+@app.delete("/users/{user_id}")
+def delete_user(user_id: int):
+    with engine.begin() as connection:
+        result = connection.execute(
+            text(
+                "DELETE FROM users "
+                "WHERE id = :user_id "
+                "RETURNING id"
+            ),
+            {"user_id": user_id}
+        )
+
+        deleted_user = result.fetchone()
+
+        if not deleted_user:
+            raise HTTPException(
+                status_code=404,
+                detail="User not found"
+            )
+
+    return {"message": "User deleted"}
+
+@app.put("/users/{user_id}")
+def update_user(user_id: int, user: User):
+    with engine.begin() as connection:
+        result = connection.execute(
+            text(
+                "UPDATE users "
+                "SET username = :username "
+                "WHERE id = :user_id "
+                "RETURNING id, username "
+            ),
+            {
+                "username": user.username,
+                "user_id": user_id
+            }
+        )
+
+        updated_user = result.fetchone()
+
+        if not updated_user:
+            raise HTTPException(
+                status_code=404,
+                detail="User not found"
+            )
+
+    return dict(updated_user._mapping)
+    
+@app.get("/admin")
+def admin_panel(
+    credentials: HTTPAuthorizationCredentials = Depends(security)
+):
+    token = credentials.credentials    
+    try:
+        payload = jwt.decode(
+            token,
+            JWT_SECRET_KEY,
+            algorithms = [ALGORITHM]
+
+        )   
+    except jwt.InvalidTokenError:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired token"
+        ) 
+    username = payload.get("sub")    
+    with engine.connect() as connection:
+        result = connection.execute(
+            text(
+                "SELECT role "
+                "FROM users "
+                "WHERE username = :username"
+            ),
+            {"username": username}
+        )    
+
+        db_user = result.fetchone()
+        if not db_user or db_user.role != "admin":
+            raise HTTPException(
+                status_code=403,
+                detail="Admin acces required"
+            )
+        return {"message":"Welcome admin"}
+    

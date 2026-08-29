@@ -1,0 +1,24 @@
+#.gitignore Git'e belirli dosya ve klasorleri takip etmemesini soyler; bunları gizlemez veya sifrelemez.
+#Python 
+__pycache__/
+*.py[cod]
+
+# Virtual environment
+.venv/
+venv/
+
+# Environment variables / secrets
+.env
+
+# IDE 
+.vscode/
+
+# Windows
+Thumbs.db
+
+
+#__pycache__/ → Python'un oluşturduğu geçici dosyalar
+#venv/        → Python sanal ortamı
+#.env         → şifre/API key gibi gizli bilgiler
+#.vscode/     → VS Code'a özel ayarlar
+#.Thumbs.db   → Windows'un bazı klasörlerde oluşturabildiği sistem dosyası.
