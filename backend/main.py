@@ -55,18 +55,6 @@ def get_users():
         users = [dict(row._mapping) for row in result]
     return users
 
-
-class User(BaseModel):
-    username: str = Field(
-        min_length=3,
-        max_length=30,
-        pattern=r"^[a-zA-Z0-9_]+$"
-    )
-
-    password: str = Field(
-        min_length=8,
-        max_length=72
-    )
 def validate_password(password:str):
     has_letter = any(char.isalpha() for char in password)
     has_number = any(char.isdigit() for char in password)
@@ -75,7 +63,31 @@ def validate_password(password:str):
         raise HTTPException(
             status_code=400,
             detail="Password must contain at least one letter and number"
-        ) 
+        )
+
+class UserCreate(BaseModel):
+    username: str = Field(
+        min_length=3,
+        max_length=30,
+        pattern=r"^[a-zA-Z0-9_]+$"
+    )    
+    password: str = Field(
+        min_length=8,
+        max_length=72 
+    )
+
+class UserUpdate(BaseModel):
+    username: str = Field(
+        min_length=3,
+        max_length=30,
+        pattern=r"^[a-zA-Z0-9_]+$"
+    )    
+
+class UserResponse(BaseModel):
+    id:int
+    username:str
+    role:str
+
 class LoginUser(BaseModel):
     username: str
     password: str  
@@ -134,8 +146,8 @@ def profile(
 
     return {"username": username}
 
-@app.post("/users")
-def create_user(user: User):
+@app.post("/users", response_model=UserResponse)
+def create_user(user: UserCreate):
     validate_password(user.password)
     hashed_password = hash_password(user.password)
     with engine.begin() as connection:
@@ -159,7 +171,7 @@ def create_user(user: User):
             text(
                 "INSERT INTO users (username, password_hash)"
                 "VALUES (:username, :password_hash)"
-                "RETURNING id, username"
+                "RETURNING id, username, role"
             ),
             {"username" : user.username,
              "password_hash" : hashed_password
@@ -191,15 +203,15 @@ def delete_user(user_id: int):
 
     return {"message": "User deleted"}
 
-@app.put("/users/{user_id}")
-def update_user(user_id: int, user: User):
+@app.put("/users/{user_id}",response_model=UserResponse)
+def update_user(user_id: int, user: UserUpdate):
     with engine.begin() as connection:
         result = connection.execute(
             text(
                 "UPDATE users "
                 "SET username = :username "
                 "WHERE id = :user_id "
-                "RETURNING id, username "
+                "RETURNING id, username, role "
             ),
             {
                 "username": user.username,
@@ -252,4 +264,25 @@ def admin_panel(
                 detail="Admin acces required"
             )
         return {"message":"Welcome admin"}
+
+@app.get("/users/{user_id}", response_model=UserResponse)
+def get_user(user_id: int):
+    with engine.connect() as connection:
+        result = connection.execute(
+            text(
+                "SELECT id, username, role "
+                "FROM users "
+                "WHERE id = :user_id"
+            ),
+            {"user_id":user_id}
+        )        
+
+        user = result.fetchone()
+
+        if not user:
+            raise HTTPException(
+                status_code = 404,
+                detail= "User not found"
+            )
+    return dict(user._mapping)    
     
