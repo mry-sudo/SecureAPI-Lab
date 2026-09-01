@@ -1,6 +1,5 @@
 #uvicorn main:app --reload
 #& "C:\Program Files\PostgreSQL\18\bin\psql.exe" -U postgres -d secureapi 
-from unittest import result
 from passlib.context import CryptContext
 from fastapi import FastAPI,HTTPException, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -44,26 +43,26 @@ app = FastAPI()
 
 security = HTTPBearer()
 
-@app.get("/")
-def home():
-    return {"message": "Secure Lab is running!"}
+def get_current_user(
+        credentials: HTTPAuthorizationCredentials = Depends(security)
+):
+    token = credentials.credentials
 
-@app.get("/users")
-def get_users():
-    with engine.connect() as connection:
-        result = connection.execute(text("SELECT * FROM users"))
-        users = [dict(row._mapping) for row in result]
-    return users
-
-def validate_password(password:str):
-    has_letter = any(char.isalpha() for char in password)
-    has_number = any(char.isdigit() for char in password)
-
-    if not has_letter or not has_number:
-        raise HTTPException(
-            status_code=400,
-            detail="Password must contain at least one letter and number"
+    try:
+        payload = jwt.decode(
+            token,
+            JWT_SECRET_KEY,
+            algorithms=[ALGORITHM]
         )
+    except jwt.InvalidTokenError:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired token"
+        )
+
+    username= payload.get("sub")
+
+    return username
 
 class UserCreate(BaseModel):
     username: str = Field(
@@ -91,6 +90,41 @@ class UserResponse(BaseModel):
 class LoginUser(BaseModel):
     username: str
     password: str  
+
+@app.get("/")
+def home():
+    return {"message": "Secure Lab is running!"}
+
+@app.get("/users", response_model=list[UserResponse])
+def get_users(
+    username: str = Depends(get_current_user)
+):
+    with engine.connect() as connection:
+        result = connection.execute(
+            text(
+                "SELECT role "
+                "FROM users  "
+                "WHERE username = :username "
+            ),
+            {"username": username}
+        )
+        db_user = result.fetchone()
+
+        if not db_user or db_user.role != "admin":
+            raise HTTPException(
+                status_code=403,
+                detail="Admin access required"
+            )
+
+def validate_password(password:str):
+    has_letter = any(char.isalpha() for char in password)
+    has_number = any(char.isdigit() for char in password)
+
+    if not has_letter or not has_number:
+        raise HTTPException(
+            status_code=400,
+            detail="Password must contain at least one letter and number"
+        )
 
 @app.post("/login")
 def login(user: LoginUser):
@@ -151,7 +185,7 @@ def create_user(user: UserCreate):
     validate_password(user.password)
     hashed_password = hash_password(user.password)
     with engine.begin() as connection:
-        checek_user = connection.execute(
+        check_user = connection.execute(
             text(
                 "SELECT id "
                 "FROM users "
@@ -160,7 +194,7 @@ def create_user(user: UserCreate):
             {"username": user.username}
         )
 
-        existing_user = checek_user.fetchone()
+        existing_user = check_user.fetchone()
 
         if existing_user:
             raise HTTPException(
@@ -169,8 +203,8 @@ def create_user(user: UserCreate):
             )
         result = connection.execute(
             text(
-                "INSERT INTO users (username, password_hash)"
-                "VALUES (:username, :password_hash)"
+                "INSERT INTO users (username, password_hash) "
+                "VALUES (:username, :password_hash) "
                 "RETURNING id, username, role"
             ),
             {"username" : user.username,
@@ -285,4 +319,8 @@ def get_user(user_id: int):
                 detail= "User not found"
             )
     return dict(user._mapping)    
+
+
+
+
     
