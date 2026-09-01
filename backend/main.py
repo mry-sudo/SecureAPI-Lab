@@ -64,6 +64,26 @@ def get_current_user(
 
     return username
 
+def require_admin(
+        username: str = Depends(get_current_user) 
+):
+    with engine.connect() as connection:
+        result = connection.execute(
+            text(
+                "SELECT role "
+                "FROM users "
+                "WHERE username = :username "
+            ),
+            {"username": username} 
+        )
+        db_user = result.fetchone()
+        if not db_user or db_user.role != "admin":
+            raise HTTPException(
+                status_code=403,
+                detail="Admin access required"  
+        )
+    return username    
+
 class UserCreate(BaseModel):
     username: str = Field(
         min_length=3,
@@ -97,24 +117,15 @@ def home():
 
 @app.get("/users", response_model=list[UserResponse])
 def get_users(
-    username: str = Depends(get_current_user)
+    username: str = Depends(require_admin)
 ):
     with engine.connect() as connection:
         result = connection.execute(
-            text(
-                "SELECT role "
-                "FROM users  "
-                "WHERE username = :username "
-            ),
-            {"username": username}
+            text("SELECT id, username, role FROM users")
         )
-        db_user = result.fetchone()
+        users = [dict(row._mapping) for row in result]
 
-        if not db_user or db_user.role != "admin":
-            raise HTTPException(
-                status_code=403,
-                detail="Admin access required"
-            )
+    return users
 
 def validate_password(password:str):
     has_letter = any(char.isalpha() for char in password)
@@ -265,39 +276,9 @@ def update_user(user_id: int, user: UserUpdate):
     
 @app.get("/admin")
 def admin_panel(
-    credentials: HTTPAuthorizationCredentials = Depends(security)
+    username: str = Depends(require_admin)
 ):
-    token = credentials.credentials    
-    try:
-        payload = jwt.decode(
-            token,
-            JWT_SECRET_KEY,
-            algorithms = [ALGORITHM]
-
-        )   
-    except jwt.InvalidTokenError:
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid or expired token"
-        ) 
-    username = payload.get("sub")    
-    with engine.connect() as connection:
-        result = connection.execute(
-            text(
-                "SELECT role "
-                "FROM users "
-                "WHERE username = :username"
-            ),
-            {"username": username}
-        )    
-
-        db_user = result.fetchone()
-        if not db_user or db_user.role != "admin":
-            raise HTTPException(
-                status_code=403,
-                detail="Admin acces required"
-            )
-        return {"message":"Welcome admin"}
+    return {"message": "Welcome admin"}
 
 @app.get("/users/{user_id}", response_model=UserResponse)
 def get_user(user_id: int):
