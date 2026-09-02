@@ -10,6 +10,18 @@ from dotenv import load_dotenv
 from datetime import datetime, timedelta, timezone
 import os
 import jwt
+import logging
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(message)s"  
+)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(message)s"
+)
+
+logger = logging.getLogger(__name__)
 
 pwd_context = CryptContext(schemes =["bcrypt"], deprecated="auto")
 
@@ -151,16 +163,23 @@ def login(user: LoginUser):
         db_user = result.fetchone()
 
         if not db_user:
+            logger.warning(f"Failed login attempt for username: {user.username}")
+
             raise HTTPException(
                 status_code = 401,
                 detail="Invalid username or password"
             )
         if not verify_password(user.password, db_user.password_hash):
+            logger.warning(f"Failed login attempt for username: {user.username}")
+            
             raise HTTPException(
                 status_code=401,
                 detail="Invalid username or password"
             )     
+        
         access_token = create_access_token(db_user.username)
+
+        logger.info(f"User logged in:{db_user.username}")
 
         return {
             "access_token": access_token,
@@ -224,6 +243,7 @@ def create_user(user: UserCreate):
             
         )
         new_user = dict(result.fetchone()._mapping)
+        logger.info(f"New user created: {user.username}")
     return new_user
 
 @app.delete("/users/{user_id}")
@@ -248,6 +268,7 @@ def delete_user(
                 status_code=404,
                 detail="User not found"
             )
+    logger.info(f"User deleted: ID {user_id} by admin {username}")   
 
     return {"message": "User deleted"}
 
