@@ -227,7 +227,10 @@ def create_user(user: UserCreate):
     return new_user
 
 @app.delete("/users/{user_id}")
-def delete_user(user_id: int):
+def delete_user(
+    user_id: int,
+    username: str = Depends(require_admin)
+    ):
     with engine.begin() as connection:
         result = connection.execute(
             text(
@@ -249,7 +252,10 @@ def delete_user(user_id: int):
     return {"message": "User deleted"}
 
 @app.put("/users/{user_id}",response_model=UserResponse)
-def update_user(user_id: int, user: UserUpdate):
+def update_user(
+    user_id: int, 
+    user: UserUpdate,
+    username: str = Depends(require_admin)):
     with engine.begin() as connection:
         result = connection.execute(
             text(
@@ -300,6 +306,7 @@ def get_user(user_id: int):
                 detail= "User not found"
             )
     return dict(user._mapping)    
+
 
 
 
