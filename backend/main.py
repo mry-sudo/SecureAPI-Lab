@@ -5,7 +5,7 @@ from fastapi import FastAPI,HTTPException, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 from sqlalchemy import text
-from database import engine
+from backend.database import engine
 from dotenv import load_dotenv
 from datetime import datetime, timedelta, timezone
 import os
